@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -203,5 +204,57 @@ func TestFlatItems_IncludesStoppedSessions(t *testing.T) {
 	}
 	if !foundError {
 		t.Error("error session should appear in flatItems")
+	}
+}
+
+func TestPreviewPane_Error_WithLivePaneShowsSnapshot(t *testing.T) {
+	inst := session.NewInstance("error-live-pane", t.TempDir())
+	inst.Status = session.StatusError
+
+	h := homeWithSession(inst)
+	// Deliver a live pane preview capture for the errored session.
+	updated, _ := h.Update(previewFetchedMsg{
+		previewKey: inst.ID,
+		content:    "■ Please run codex login again\n› Ask Codex to do anything\n",
+		fromPane:   true,
+	})
+	h = updated.(*Home)
+
+	rendered := tmux.StripANSI(h.renderPreviewPane(80, 30))
+	if strings.Contains(rendered, "No tmux session running") {
+		t.Fatalf("live-pane error session must render snapshot, not 'No tmux session running'\nrendered=%q", rendered)
+	}
+	if !strings.Contains(rendered, "Please run codex login again") {
+		t.Fatalf("expected live pane snapshot text in preview\nrendered=%q", rendered)
+	}
+
+	// Once tmux capture fails, fall back to the Session Error / No tmux screen.
+	updated, _ = h.Update(previewFetchedMsg{
+		previewKey: inst.ID,
+		err:        errors.New("can't find session"),
+	})
+	h = updated.(*Home)
+
+	rendered = tmux.StripANSI(h.renderPreviewPane(80, 30))
+	if !strings.Contains(rendered, "No tmux session running") {
+		t.Fatalf("dead-pane error session must fall back to 'No tmux session running'\nrendered=%q", rendered)
+	}
+}
+
+func TestPreviewPane_Error_WithStoredFallbackShowsNoTmuxScreen(t *testing.T) {
+	inst := session.NewInstance("error-stored-fallback", t.TempDir())
+	inst.Status = session.StatusError
+
+	h := homeWithSession(inst)
+	updated, _ := h.Update(previewFetchedMsg{
+		previewKey: inst.ID,
+		content:    "stored spawn failure diagnostic",
+		fromPane:   false,
+	})
+	h = updated.(*Home)
+
+	rendered := tmux.StripANSI(h.renderPreviewPane(80, 30))
+	if !strings.Contains(rendered, "No tmux session running") {
+		t.Fatalf("stored fallback error session must keep 'No tmux session running' screen\nrendered=%q", rendered)
 	}
 }

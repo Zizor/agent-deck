@@ -81,10 +81,10 @@ const auditCodexUsageLimitPane = "  Treat this as context only; do not claim nat
 	"› Ask Codex to do anything\n" +
 	"  gpt-5.6-luna · ~/work/disposable-project · Context 100% left…"
 
-func TestAudit_A_CodexUsageLimitBannerIsError(t *testing.T) {
+func TestAudit_A_CodexUsageLimitBannerIsNotError(t *testing.T) {
 	d := NewPromptDetector("codex")
-	if !d.HasErrorBanner(auditCodexUsageLimitPane) {
-		t.Fatal("codex usage-limit banner must be an error banner (light: error, not waiting)")
+	if d.HasErrorBanner(auditCodexUsageLimitPane) {
+		t.Fatal("codex usage-limit banner must not trigger error banner (tmux stays alive)")
 	}
 	if got := d.ClassifySubstate(auditCodexUsageLimitPane); got != SubstateUsageLimit {
 		t.Fatalf("substate = %q, want %q", got, SubstateUsageLimit)
@@ -93,8 +93,8 @@ func TestAudit_A_CodexUsageLimitBannerIsError(t *testing.T) {
 		t.Fatalf("detail = %q, want the retry time from the banner", got)
 	}
 	sess := &Session{Command: "codex"}
-	if !sess.hasErrorBannerIndicator(auditCodexUsageLimitPane) {
-		t.Fatal("GetStatus's banner gate must see the codex banner")
+	if sess.hasErrorBannerIndicator(auditCodexUsageLimitPane) {
+		t.Fatal("GetStatus's banner gate must not treat codex usage-limit as an error")
 	}
 }
 
@@ -193,8 +193,8 @@ func TestAudit_A_CodexBannerClearedByLaterTurn(t *testing.T) {
 	}
 	for _, tc := range current {
 		t.Run(tc.name, func(t *testing.T) {
-			if !d.HasErrorBanner(tc.content) {
-				t.Fatal("a codex banner with no later turn is current")
+			if d.HasErrorBanner(tc.content) {
+				t.Fatal("a codex usage-limit banner must not trigger error banner")
 			}
 			if got := d.ClassifySubstate(tc.content); got != SubstateUsageLimit {
 				t.Fatalf("substate = %q, want %q", got, SubstateUsageLimit)
@@ -245,14 +245,14 @@ func TestAudit_A_CodexBannerQuotedInToolOutputIsNotError(t *testing.T) {
 		})
 	}
 	// The real banner, printed by Codex at column 0 after the tool block,
-	// is still current.
+	// is still classified as SubstateUsageLimit without triggering StatusError.
 	real := "• Ran cat notes/limits.txt\n" +
 		"  └ nothing here\n" +
 		"■ You've hit your usage limit. To continue using Codex, start a free\n" +
 		"trial of Plus today (https://chatgpt.com/explore/plus), or try again at Oct 10th, 2026 8:03 AM.\n" +
 		composer
-	if !d.HasErrorBanner(real) {
-		t.Fatal("a column-0 banner below the tool block is current")
+	if d.HasErrorBanner(real) {
+		t.Fatal("a column-0 usage-limit banner must not trigger error banner")
 	}
 	if got := d.ClassifySubstate(real); got != SubstateUsageLimit {
 		t.Fatalf("substate = %q, want %q", got, SubstateUsageLimit)

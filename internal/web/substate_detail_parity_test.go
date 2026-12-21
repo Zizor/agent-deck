@@ -50,8 +50,8 @@ func TestMenuSession_SubstateDetailParity(t *testing.T) {
 	if err := json.Unmarshal(out, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["status"] != "error" || m["substate"] != "usage-limit" {
-		t.Fatalf("status/substate = %v/%v, want error/usage-limit", m["status"], m["substate"])
+	if m["status"] == "error" || m["substate"] != "usage-limit" {
+		t.Fatalf("status/substate = %v/%v, want non-error/usage-limit", m["status"], m["substate"])
 	}
 	if m["substateDetail"] != "try again at Oct 10th, 2026 8:03 AM" {
 		t.Fatalf("substateDetail = %v", m["substateDetail"])

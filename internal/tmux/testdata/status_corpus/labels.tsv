@@ -64,10 +64,10 @@ codex-local-core-slice4-r2_6aa83a49	codex	active	• Working (9m 41s • esc to 
 codex-local-macapp-codex_6ab6997d	codex	waiting	idle composer, Model changed notice
 codex-local-macapp-v0_c7e21881	codex	active	• Working (2m 59s • esc to interrupt) above composer and footer
 codex-local-switch-fresh-b9eefe64_5889246d	codex	waiting	idle composer
-codex-local-switch-fresh-b9eefe64_72e5c749	codex	error	■ usage limit banner, idle composer
+codex-local-switch-fresh-b9eefe64_72e5c749	codex	waiting	■ usage limit banner, idle composer
 codex-local-switch-fresh-b9eefe64_c4adcbad	codex	waiting	idle composer
 codex-local-tets_33bbc6cf	codex	waiting	idle composer
-codex-local-whatsapp-watcher_ddd4134f	codex	error	■ usage limit banner, idle composer
+codex-local-whatsapp-watcher_ddd4134f	codex	waiting	■ usage limit banner, idle composer
 codex-local-waiting-for-background-terminal	codex	active	• Waiting for background terminal (13m 23s • esc to interrupt) with └ command line below
 codex-local-working-with-background-terminal	codex	active	• Working (…) · 1 background terminal running
 codex-local-macapp-v4-compacting-queued-inputs_af58e2b8	codex	active	REAL Codex 0.155.1 (rc feedback 2026-09-23): • Compacting context (48s • esc to interrupt) · 1 background terminal running, then • Queued follow-up inputs list above the composer

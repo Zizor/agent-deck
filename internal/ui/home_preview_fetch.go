@@ -22,6 +22,7 @@ func (h *Home) invalidatePreviewCache(sessionID string) {
 	h.previewCacheMu.Lock()
 	delete(h.previewCache, sessionID)
 	delete(h.previewStored, sessionID)
+	delete(h.previewLivePane, sessionID)
 	delete(h.previewCacheTime, sessionID)
 	h.previewCacheMu.Unlock()
 }
@@ -647,13 +648,26 @@ func (h *Home) previewFromPaneLocked(key string) bool {
 	return !h.previewStored[key]
 }
 
+// hasLivePanePreviewLocked reports whether key currently holds a live tmux
+// pane capture from the latest preview fetch (as opposed to no preview, a
+// failed capture, or a stored fallback record). Caller holds previewCacheMu.
+func (h *Home) hasLivePanePreviewLocked(key string) bool {
+	_, ok := h.previewCache[key]
+	return ok && h.previewLivePane[key]
+}
+
 // setPreviewSourceLocked records where the cached preview at key came from.
 // Caller holds previewCacheMu.
 func (h *Home) setPreviewSourceLocked(key string, fromPane bool) {
 	if fromPane {
 		delete(h.previewStored, key)
+		if h.previewLivePane == nil {
+			h.previewLivePane = make(map[string]bool)
+		}
+		h.previewLivePane[key] = true
 		return
 	}
+	delete(h.previewLivePane, key)
 	if h.previewStored == nil {
 		h.previewStored = make(map[string]bool)
 	}

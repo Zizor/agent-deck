@@ -954,7 +954,13 @@ func (h *Home) renderPreviewPane(width, height int) string {
 		)
 	}
 	selectedStatus := sf.Status
-	if h.embeddedLayout && selectedStatus != session.StatusStopped && selectedStatus != session.StatusError {
+	hasLiveErrorPreview := false
+	if selectedStatus == session.StatusError {
+		h.previewCacheMu.RLock()
+		hasLiveErrorPreview = h.hasLivePanePreviewLocked(pvKey)
+		h.previewCacheMu.RUnlock()
+	}
+	if h.embeddedLayout && selectedStatus != session.StatusStopped && (selectedStatus != session.StatusError || hasLiveErrorPreview) {
 		h.previewCacheMu.RLock()
 		preview := h.previewCache[pvKey]
 		fromPane := h.previewFromPaneLocked(pvKey)
@@ -1651,8 +1657,10 @@ func (h *Home) renderPreviewPane(width, height int) string {
 		return content
 	}
 
-	// Special handling for error state - crash/unexpected failure with diagnostic guidance
-	if selectedStatus == session.StatusError {
+	// Special handling for error state - crash/unexpected failure with diagnostic guidance.
+	// When the tmux pane is still alive (e.g. an error banner rendered inside a live pane),
+	// fall through and render the live terminal snapshot instead of claiming no tmux session is running.
+	if selectedStatus == session.StatusError && !hasLiveErrorPreview {
 		errorHeader := renderSectionDivider("Session Error", width-4)
 		b.WriteString(errorHeader)
 		b.WriteString("\n\n")

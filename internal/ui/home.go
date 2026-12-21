@@ -448,6 +448,7 @@ type Home struct {
 	previewCache      map[string]string    // previewKey -> cached preview content
 	previewCacheTime  map[string]time.Time // previewKey -> when cached (for expiration)
 	previewStored     map[string]bool      // previewKey -> cached text is a stored fallback record, not pane output
+	previewLivePane   map[string]bool      // previewKey -> latest preview fetch captured a live tmux pane
 	previewCacheMu    sync.RWMutex         // Protects previewCache for thread-safety
 	previewFetchingID string               // ID currently being fetched (prevents duplicate fetches)
 
@@ -4929,6 +4930,8 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// the cached content is already what the terminal will render.
 			h.previewCache[msg.previewKey] = expandTabs(msg.content)
 			h.setPreviewSourceLocked(msg.previewKey, msg.fromPane)
+		} else {
+			delete(h.previewLivePane, msg.previewKey)
 		}
 		h.previewCacheMu.Unlock()
 		return h, nil

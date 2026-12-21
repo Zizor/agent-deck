@@ -617,7 +617,10 @@ func (d *PromptDetector) HasErrorBanner(content string) bool {
 		return hasClaudeErrorBanner(content)
 	case "codex":
 		kind, _ := scanCodexErrorBanner(content)
-		return kind != ""
+		// Usage-limit banners leave the tmux session alive and interactive;
+		// keep them out of StatusError while preserving auth-banner errors
+		// and SubstateUsageLimit classification.
+		return kind == codexBannerAuth
 	case "kimi":
 		return kimiErrorBannerRe.MatchString(content)
 	default:

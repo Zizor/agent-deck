@@ -107,7 +107,7 @@ func TestPreviewSourceDecidesTagging(t *testing.T) {
 				h.previewCacheMu.Unlock()
 				frame := h.View()
 				n := len(previewSrcOpener.FindAllString(frame, -1))
-				live := fromPane && layout && st != session.StatusError && st != session.StatusStopped
+				live := fromPane && layout && st != session.StatusStopped
 				switch {
 				case live && n != 1:
 					t.Errorf("pane link lost: status=%s links=%d", st, n)

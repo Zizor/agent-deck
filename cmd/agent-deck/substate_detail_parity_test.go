@@ -65,8 +65,8 @@ func TestSubstateDetail_ListJSONParity(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
 	row := rows[0]
-	if row["status"] != "error" || row["substate"] != "usage-limit" {
-		t.Fatalf("status/substate = %v/%v, want error/usage-limit", row["status"], row["substate"])
+	if row["status"] == "error" || row["substate"] != "usage-limit" {
+		t.Fatalf("status/substate = %v/%v, want non-error/usage-limit", row["status"], row["substate"])
 	}
 	if row["substate_detail"] != substateDetailFixtureWant {
 		t.Fatalf("substate_detail = %v, want %q", row["substate_detail"], substateDetailFixtureWant)
