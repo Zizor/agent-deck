@@ -22,6 +22,7 @@ func acknowledgeVisit(inst *session.Instance) {
 func acknowledgeVisitAt(inst *session.Instance, at time.Time) {
 	inst.AcknowledgeVisitAt(at)
 	if db := statedb.GetGlobal(); db != nil {
+		_ = db.ClearPreserveIdle(inst.ID)
 		if marked, err := db.SetAcknowledgedAt(inst.ID, at); err == nil && !marked {
 			storeShownWaitingAndAck(db, inst, at)
 		}

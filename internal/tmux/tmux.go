@@ -625,8 +625,9 @@ type Session struct {
 	statusCaptureDue atomic.Bool
 
 	// Content tracking for HasUpdated (separate from StateTracker)
-	lastHash    string
-	lastContent string
+	lastHash          string
+	lastContent       string
+	lastPreparedFrame string // Latest ANSI-stripped frame prepared by GetStatus/GetSubstate
 
 	// Cached tool detection (avoids re-detecting every status check)
 	detectedTool     string

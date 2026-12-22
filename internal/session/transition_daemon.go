@@ -856,6 +856,13 @@ func (d *TransitionDaemon) syncProfile(profile string) time.Duration {
 		// probed holds the instances this pass sampled itself. A timed-out
 		// probe may still hold its instance's lock, so it is left out.
 		var probed []*Instance
+		var preserveArms map[string]statedb.PreserveIdleArm
+		if db != nil {
+			_ = db.PruneStalePreserveIdle(passStart, PreserveIdleRunningStaleAfter)
+			if arms, err := db.ReadAllPreserveIdle(); err == nil {
+				preserveArms = arms
+			}
+		}
 		for _, inst := range instances {
 			previousStatus := normalizeStatusString(string(inst.Status))
 			if passBudgetSpent || time.Since(passStart) > syncPassBudget {
@@ -885,7 +892,17 @@ func (d *TransitionDaemon) syncProfile(profile string) time.Duration {
 				continue
 			}
 			status := normalizeStatusString(string(inst.GetStatusThreadSafe()))
-			if db != nil && status != previousStatus {
+			preserveConsumed := false
+			if db != nil {
+				if arm, ok := preserveArms[inst.ID]; ok {
+					hasViewers := HasActiveViewersForPreserveIdle(inst)
+					if outcome, _ := ReconcilePreserveIdle(db, inst, arm, hasViewers, time.Now()); outcome == PreserveIdleConsumedToIdle {
+						status = string(StatusIdle)
+						preserveConsumed = true
+					}
+				}
+			}
+			if db != nil && !preserveConsumed && status != previousStatus {
 				applied, err := db.WriteStatusIfCurrent(inst.ID, previousStatus, status, inst.Tool)
 				if err != nil || !applied {
 					// Another writer may have stopped the session while this

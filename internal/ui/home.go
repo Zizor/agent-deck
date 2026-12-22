@@ -2234,6 +2234,25 @@ func (h *Home) backgroundStatusUpdate() {
 				}
 			}
 		}
+		if arms, err := db.ReadAllPreserveIdle(); err == nil && len(arms) > 0 {
+			now := time.Now()
+			for _, inst := range instances {
+				if !h.isPolledByMe(inst.ID) {
+					continue
+				}
+				arm, ok := arms[inst.ID]
+				if !ok {
+					continue
+				}
+				hasViewers := session.HasActiveViewersForPreserveIdle(inst)
+				outcome, stamps := session.ReconcilePreserveIdle(db, inst, arm, hasViewers, now)
+				if outcome == session.PreserveIdleConsumedToIdle {
+					h.adoptOwnWrite(stamps, "preserve_idle")
+					h.lastPersistedStatus[inst.ID] = string(session.StatusIdle)
+					statusChanged.Store(true)
+				}
+			}
+		}
 	}
 
 	// Invalidate cache if status changed. A pass that changed only a latest
@@ -2256,6 +2275,7 @@ func (h *Home) backgroundStatusUpdate() {
 			if h.claimPolling {
 				_ = db.PruneStaleSessionClaims()
 			}
+			_ = db.PruneStalePreserveIdle(time.Now(), session.PreserveIdleRunningStaleAfter)
 			h.lastDeadInstanceCleanup = time.Now()
 		}
 
@@ -7135,6 +7155,7 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					// straight back to gray and the key looked like it did
 					// nothing. Same self-inflicted false positive as #1868.
 					if db := statedb.GetGlobal(); db != nil {
+						_ = db.ClearPreserveIdle(item.Session.ID)
 						if stamps, err := db.SetAcknowledgedStamped(item.Session.ID, false); err == nil {
 							h.adoptOwnWrite(stamps, "mark_unread")
 						}
@@ -8357,6 +8378,12 @@ func (h *Home) attachSession(inst *session.Instance) tea.Cmd {
 	// - Detach just lets polling take over naturally
 	// acknowledgeWaitingVisit persists the ack to SQLite so other instances
 	// see it; the web visit (#3472) goes through the same helper.
+	if db := statedb.GetGlobal(); db != nil {
+		// Unconditionally disarm on explicit human attach even when the
+		// session is currently idle, so subsequent human turns never get
+		// swallowed by a leftover cross-session arm.
+		_ = db.ClearPreserveIdle(inst.ID)
+	}
 	if acknowledgeWaitingVisit(inst) {
 		statusLog.Debug("acknowledged_on_attach", slog.String("title", h.sessionTitle(inst)))
 	}

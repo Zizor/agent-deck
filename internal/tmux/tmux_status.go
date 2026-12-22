@@ -1706,6 +1706,28 @@ func (s *Session) CachedSubstate() Substate {
 	return s.lastSubstate
 }
 
+// CachedPaneContent returns the most recently prepared (ANSI-stripped) pane
+// text from GetStatus/GetSubstate without issuing a tmux capture. Thread-safe.
+func (s *Session) CachedPaneContent() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastPreparedFrame
+}
+
+// SeedCachedPaneForTest seeds cached prepared pane content, substate, and
+// activity timestamp for cross-package unit tests without invoking tmux.
+func (s *Session) SeedCachedPaneForTest(content string, sub Substate, lastActivity time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastPreparedFrame = content
+	s.lastSubstate = sub
+	s.lastSubstateAt = lastActivity
+	if !lastActivity.IsZero() {
+		s.ensureStateTrackerLocked()
+		s.stateTracker.lastChangeTime = lastActivity
+	}
+}
+
 // lastNLines splits content into lines, trims trailing blank lines, and returns
 // the last n lines. Used by busy/prompt detection to focus on recent terminal output.
 func lastNLines(content string, n int) []string {

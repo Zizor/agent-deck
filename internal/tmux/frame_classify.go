@@ -26,18 +26,22 @@ import (
 // outranks that work (s.lastBackgroundBlocked). Caller holds s.mu.
 func (s *Session) prepareFrame(content string) string {
 	tool := inferToolFromSessionFields(s.detectedTool, s.customToolName, s.launchCommand())
-	if tool == "kimi" {
+	var out string
+	switch {
+	case tool == "kimi":
 		s.lastBackgroundWork, s.lastBackgroundBlocked = BackgroundWork{}, false
-		return trimKimiToCurrentTurn(content)
-	}
-	if !strings.EqualFold(tool, "claude") {
+		out = trimKimiToCurrentTurn(content)
+	case !strings.EqualFold(tool, "claude"):
 		s.lastBackgroundWork, s.lastBackgroundBlocked = BackgroundWork{}, false
-		return content
+		out = content
+	default:
+		s.lastBackgroundWork = ParseClaudeBackgroundWork(content)
+		trimmed := trimClaudeTrailingRoster(content)
+		s.lastBackgroundBlocked = s.backgroundWorkOutrankedLocked(trimmed)
+		out = trimmed
 	}
-	s.lastBackgroundWork = ParseClaudeBackgroundWork(content)
-	trimmed := trimClaudeTrailingRoster(content)
-	s.lastBackgroundBlocked = s.backgroundWorkOutrankedLocked(trimmed)
-	return trimmed
+	s.lastPreparedFrame = out
+	return out
 }
 
 var (

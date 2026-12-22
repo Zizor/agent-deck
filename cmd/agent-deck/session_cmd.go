@@ -146,6 +146,8 @@ func handleSession(profile string, args []string) {
 		handleSessionMetrics(profile, args[1:])
 	case "annotate":
 		handleSessionAnnotate(profile, args[1:])
+	case "preserve-idle":
+		handleSessionPreserveIdle(profile, args[1:])
 	case "help", "--help", "-h":
 		printSessionHelp()
 	default:

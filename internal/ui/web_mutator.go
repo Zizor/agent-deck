@@ -274,6 +274,7 @@ func acknowledgeHeadlessVisit(id string, shownAt time.Time) (bool, error) {
 	if db == nil {
 		return false, fmt.Errorf("acknowledging %s: state database unavailable", id)
 	}
+	_ = db.ClearPreserveIdle(id)
 	rows, err := db.ReadAllStatuses()
 	if err != nil {
 		return false, fmt.Errorf("acknowledging %s: reading its status: %w", id, err)

@@ -793,7 +793,8 @@ type Instance struct {
 	// from by following a continued-in handoff (#2683). A late hook still
 	// carrying one must not revert ClaudeSessionID to the stalled copy.
 	claudeSupersededIDs         map[string]struct{}
-	hookLastUpdate              time.Time   // When hook status was last received
+	hookLastUpdate              time.Time   // When hook status was last received (second-precision payload timestamp)
+	hookReceivedAt              time.Time   // High-precision wall time when hook file was received/observed
 	acknowledgedAt              time.Time   // When the user last marked this session seen (from SQLite on load)
 	linkedClaudeSessionID       string      // Last Claude id confirmClaudeSessionLink wrote a session_links row for
 	skipRecoveryTurn            bool        // SkipConductorRecoveryTurn: the next spawn sends no recovery turn
@@ -2784,6 +2785,7 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 			i.hookStatus = hs.Status
 			i.hookEvent = hs.Event
 			i.hookLastUpdate = hs.UpdatedAt
+			i.hookReceivedAt = hs.ReceivedAt
 			i.hookSessionID = hs.SessionID
 			// #1846: a disk-read hook sample is activity evidence too.
 			// Flushed by this function's persistLastActivity defer.
@@ -2814,6 +2816,7 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 			i.shouldRejectCodexUnbackedTurnEnd(i.hookSessionID, i.hookEvent)) {
 		i.hookStatus, i.hookEvent, i.hookSessionID = "", "", ""
 		i.hookLastUpdate = time.Time{}
+		i.hookReceivedAt = time.Time{}
 	}
 
 	// Issue #2853: the pane exists here, so a "dead" hook (SessionEnd) from
@@ -2823,6 +2826,7 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 	if HookDeadFromEarlierSpawn(i.ID, i.hookStatus, i.hookLastUpdate) {
 		i.hookStatus, i.hookEvent, i.hookSessionID = "", "", ""
 		i.hookLastUpdate = time.Time{}
+		i.hookReceivedAt = time.Time{}
 	}
 	// Issue #3264: a restart kills the old process inside its own spawn, so
 	// that process's SessionEnd is dated after the spawn began and the rule

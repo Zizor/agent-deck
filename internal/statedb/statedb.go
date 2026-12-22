@@ -832,6 +832,11 @@ func (s *StateDB) Migrate() error {
 		return err
 	}
 
+	// Preserve-idle arms: additive table (no FK to instances), SchemaVersion unchanged.
+	if err := migratePreserveIdle(tx); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(claudeStatuslineSchema); err != nil {
 		return fmt.Errorf("statedb: create Claude statusline cache: %w", err)
 	}
