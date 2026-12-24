@@ -22,6 +22,17 @@ const PreserveIdleRunningStaleAfter = 5 * time.Minute
 // viewer cache is cold (e.g. daemon-only mode with no live TUI).
 const preserveIdleViewerProbeTimeout = 500 * time.Millisecond
 
+// preserveIdleHookSettleGrace bounds how long ReconcilePreserveIdle waits for
+// a post-hook SubstateRunning cache to settle before disarming fail-safe.
+const preserveIdleHookSettleGrace = 10 * time.Second
+
+type preserveIdleRestingState int
+
+const (
+	preserveIdleRestingUnsafe preserveIdleRestingState = iota
+	preserveIdleRestingPending
+	preserveIdleRestingClean
+)
 // PreserveIdleOutcome reports what ReconcilePreserveIdle did for an instance.
 type PreserveIdleOutcome int
 
@@ -126,7 +137,13 @@ func ReconcilePreserveIdle(
 		return PreserveIdleCleared, statedb.WriteStamps{}
 
 	case StatusWaiting:
-		if !isCleanPreserveIdleRestingState(inst) {
+		switch classifyPreserveIdleRestingState(inst, now) {
+		case preserveIdleRestingPending:
+			// Clean completion hook arrived, but a fresh post-hook pane capture
+			// still shows running. Wait for the next tick to settle rather than
+			// swallowing or prematurely deleting the arm.
+			return PreserveIdleNoop, statedb.WriteStamps{}
+		case preserveIdleRestingUnsafe:
 			_ = db.ClearPreserveIdle(inst.ID)
 			return PreserveIdleCleared, statedb.WriteStamps{}
 		}
@@ -186,65 +203,112 @@ func computePreserveIdleAckAt(now, hookUpdatedAt, hookReceivedAt time.Time) time
 	return ackAt
 }
 
-// isCleanPreserveIdleRestingState requires positive tool-aware evidence that a
+func isCleanCompletionHook(tool, hookStatus, hookEvent string) bool {
+	if hookStatus != "waiting" {
+		return false
+	}
+	switch {
+	case IsClaudeCompatible(tool):
+		return hookEvent == "Stop"
+	case IsCodexCompatible(tool):
+		return hookEvent == "Stop" || hookEvent == "agent-turn-complete"
+	default:
+		return false
+	}
+}
+
+func effectiveHookTime(hookUpdatedAt, hookReceivedAt time.Time) time.Time {
+	if !hookReceivedAt.IsZero() {
+		return hookReceivedAt
+	}
+	if !hookUpdatedAt.IsZero() {
+		// Second-truncated payload timestamps cover the full second [T, T+1s).
+		return hookUpdatedAt.Truncate(time.Second).Add(time.Second)
+	}
+	return time.Time{}
+}
+
+// classifyPreserveIdleRestingState requires positive tool-aware evidence that a
 // waiting session ended cleanly and is not blocked on a permission prompt,
 // interactive menu, transcript usage/model limit, or error banner.
-func isCleanPreserveIdleRestingState(inst *Instance) bool {
-	hookStatus, hookEvent, _, _ := inst.HookSnapshot()
+func classifyPreserveIdleRestingState(inst *Instance, now time.Time) preserveIdleRestingState {
+	hookStatus, hookEvent, hookUpdatedAt, hookReceivedAt := inst.HookSnapshot()
 	if hookEvent == "PermissionRequest" || hookEvent == "Notification" {
-		return false
+		return preserveIdleRestingUnsafe
 	}
 
 	// Side-effect-free transcript limit check (usage-limit, model-limit,
 	// account-blocked) — CachedSubstate deliberately skips transcript I/O.
 	if limit := inst.transcriptLimit(); limit.Kind != tmux.SubstateNone {
-		return false
+		return preserveIdleRestingUnsafe
 	}
 
+	tool := inst.GetToolThreadSafe()
+	cleanHook := isCleanCompletionHook(tool, hookStatus, hookEvent)
 	sub := inst.CachedSubstate()
 	switch sub {
 	case tmux.SubstateNone, tmux.SubstateIdleAtEmptyPrompt:
 		// Allowed to proceed to per-tool positive check below.
+	case tmux.SubstateRunning:
+		// Hook fast path: a clean Stop / agent-turn-complete hook flips Status
+		// to StatusWaiting before the next pane capture replaces the previous
+		// running substate. Treat pre-hook SubstateRunning as stale cache; if a
+		// fresh post-hook capture still sees running, hold briefly as pending.
+		if !cleanHook {
+			return preserveIdleRestingUnsafe
+		}
+		hookTime := effectiveHookTime(hookUpdatedAt, hookReceivedAt)
+		var subAt time.Time
+		if tmuxSess := inst.GetTmuxSession(); tmuxSess != nil {
+			subAt = tmuxSess.CachedSubstateAt()
+		}
+		if !subAt.IsZero() && !hookTime.IsZero() && subAt.After(hookTime) {
+			if now.Sub(hookTime) < preserveIdleHookSettleGrace {
+				return preserveIdleRestingPending
+			}
+			return preserveIdleRestingUnsafe
+		}
+		sub = tmux.SubstateNone
 	default:
 		// interactive-menu, usage-limit, model-limit, account-blocked,
-		// auth-401, model-unavailable, background-work, watching, running,
+		// auth-401, model-unavailable, background-work, watching,
 		// unknown-exit: never auto-ack.
-		return false
+		return preserveIdleRestingUnsafe
 	}
 
-	tool := inst.GetToolThreadSafe()
 	switch {
 	case IsClaudeCompatible(tool):
-		if sub == tmux.SubstateIdleAtEmptyPrompt {
-			return true
+		if sub == tmux.SubstateIdleAtEmptyPrompt || cleanHook {
+			return preserveIdleRestingClean
 		}
-		// Hook fast path before a pane capture populates IdleAtEmptyPrompt:
-		// accept only an explicit Stop hook.
-		return hookStatus == "waiting" && hookEvent == "Stop"
+		return preserveIdleRestingUnsafe
 
 	case IsCodexCompatible(tool):
-		if sub == tmux.SubstateIdleAtEmptyPrompt {
-			return true
-		}
-		if hookStatus == "waiting" && hookEvent == "Stop" {
-			return true
+		if sub == tmux.SubstateIdleAtEmptyPrompt || cleanHook {
+			return preserveIdleRestingClean
 		}
 		tmuxSess := inst.GetTmuxSession()
 		if tmuxSess == nil {
-			return false
+			return preserveIdleRestingUnsafe
 		}
-		return isCleanCodexPane(tmuxSess.CachedPaneContent())
+		if isCleanCodexPane(tmuxSess.CachedPaneContent()) {
+			return preserveIdleRestingClean
+		}
+		return preserveIdleRestingUnsafe
 
 	case tool == "antigravity":
 		tmuxSess := inst.GetTmuxSession()
 		if tmuxSess == nil {
-			return false
+			return preserveIdleRestingUnsafe
 		}
-		return isCleanAntigravityPane(tmuxSess.CachedPaneContent())
+		if isCleanAntigravityPane(tmuxSess.CachedPaneContent()) {
+			return preserveIdleRestingClean
+		}
+		return preserveIdleRestingUnsafe
 
 	default:
 		// Fail-safe for tools without explicit clean-resting verification.
-		return false
+		return preserveIdleRestingUnsafe
 	}
 }
 
@@ -288,6 +352,9 @@ func isCleanCodexPane(content string) bool {
 func isCleanAntigravityPane(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
+		return false
+	}
+	if tmux.IsAntigravityLiveSpinnerBusy(content) {
 		return false
 	}
 	lower := strings.ToLower(trimmed)

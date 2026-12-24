@@ -267,6 +267,8 @@ func TestReconcilePreserveIdle_BlocksUnsafeSubstatesAndPrompts(t *testing.T) {
 		{"agy quota notice", "antigravity", "", tmux.SubstateNone, "You have reached your quota limit\n> "},
 		{"agy empty cache fail-safe", "antigravity", "", tmux.SubstateNone, ""},
 		{"agy still thinking", "antigravity", "", tmux.SubstateNone, "Thinking...\n> "},
+		{"agy live 8-dot spinner above composer", "antigravity", "", tmux.SubstateNone, "⣻ Analyzing detector... 5s\n────────────────\n>\n────────────────\nDebug · ctx 28% · auto · main\n"},
+		{"codex running substate without clean hook", "codex", "", tmux.SubstateRunning, "› "},
 	}
 
 	for _, tc := range cases {
@@ -327,5 +329,129 @@ func TestReconcilePreserveIdle_ViewersDisarmImmediately(t *testing.T) {
 	outcome, _ := ReconcilePreserveIdle(db, inst, arms[inst.ID], true, t0.Add(4*time.Second))
 	if outcome != PreserveIdleCleared || inst.GetStatusThreadSafe() != StatusWaiting {
 		t.Fatalf("active viewer outcome=%v status=%s, want Cleared/waiting", outcome, inst.GetStatusThreadSafe())
+	}
+}
+
+func TestReconcilePreserveIdle_CodexAgentTurnCompleteWithStaleRunningSubstate(t *testing.T) {
+	db := openSessionPreserveIdleDB(t)
+	inst := makePreserveIdleInstance(t, db, "codex-hook", "codex", "idle", true)
+	t0 := time.UnixMilli(1700000000000)
+
+	armRes, err := db.ArmPreserveIdle(inst.ID, 60*time.Second, t0)
+	if err != nil || !armRes.Armed {
+		t.Fatalf("ArmPreserveIdle = (%+v, %v)", armRes, err)
+	}
+	_ = db.MarkPreserveIdleRunning(inst.ID, armRes.Token, t0.Add(2*time.Second))
+
+	// Previous running capture cached SubstateRunning + "esc to interrupt" at t0+5s.
+	inst.tmuxSession.SeedCachedPaneForTest("Working (esc to interrupt)\n› ", tmux.SubstateRunning, t0.Add(5*time.Second))
+
+	// Codex emits agent-turn-complete at t0+10s, flipping Status to StatusWaiting
+	// before a new pane capture refreshes CachedSubstate.
+	tEnd := t0.Add(10 * time.Second)
+	inst.mu.Lock()
+	inst.hookStatus = "waiting"
+	inst.hookEvent = "agent-turn-complete"
+	inst.hookLastUpdate = tEnd.Truncate(time.Second)
+	inst.hookReceivedAt = tEnd
+	inst.Status = StatusWaiting
+	inst.mu.Unlock()
+	inst.tmuxSession.ResetAcknowledged()
+
+	arms, _ := db.ReadAllPreserveIdle()
+	outcome, stamps := ReconcilePreserveIdle(db, inst, arms[inst.ID], false, tEnd.Add(500*time.Millisecond))
+	if outcome != PreserveIdleConsumedToIdle || stamps.After == 0 || inst.GetStatusThreadSafe() != StatusIdle {
+		t.Fatalf("codex agent-turn-complete outcome=(%v,%+v) status=%s, want ConsumedToIdle/idle",
+			outcome, stamps, inst.GetStatusThreadSafe())
+	}
+}
+
+func TestReconcilePreserveIdle_ClaudeStopWithStaleRunningSubstate(t *testing.T) {
+	db := openSessionPreserveIdleDB(t)
+	inst := makePreserveIdleInstance(t, db, "claude-stale-sub", "claude", "idle", true)
+	t0 := time.UnixMilli(1700000000000)
+
+	armRes, _ := db.ArmPreserveIdle(inst.ID, 60*time.Second, t0)
+	_ = db.MarkPreserveIdleRunning(inst.ID, armRes.Token, t0.Add(2*time.Second))
+	inst.tmuxSession.SeedCachedPaneForTest("✳ Working…\n❯ ", tmux.SubstateRunning, t0.Add(4*time.Second))
+
+	tEnd := t0.Add(9 * time.Second)
+	inst.mu.Lock()
+	inst.hookStatus = "waiting"
+	inst.hookEvent = "Stop"
+	inst.hookLastUpdate = tEnd.Truncate(time.Second)
+	inst.hookReceivedAt = tEnd
+	inst.Status = StatusWaiting
+	inst.mu.Unlock()
+	inst.tmuxSession.ResetAcknowledged()
+
+	arms, _ := db.ReadAllPreserveIdle()
+	outcome, _ := ReconcilePreserveIdle(db, inst, arms[inst.ID], false, tEnd.Add(300*time.Millisecond))
+	if outcome != PreserveIdleConsumedToIdle || inst.GetStatusThreadSafe() != StatusIdle {
+		t.Fatalf("claude stale running substate outcome=%v status=%s, want ConsumedToIdle/idle",
+			outcome, inst.GetStatusThreadSafe())
+	}
+}
+
+func TestReconcilePreserveIdle_CodexPostHookRunningHoldsPendingThenConsumes(t *testing.T) {
+	db := openSessionPreserveIdleDB(t)
+	inst := makePreserveIdleInstance(t, db, "codex-pending", "codex", "idle", true)
+	t0 := time.UnixMilli(1700000000000)
+
+	armRes, _ := db.ArmPreserveIdle(inst.ID, 60*time.Second, t0)
+	_ = db.MarkPreserveIdleRunning(inst.ID, armRes.Token, t0.Add(2*time.Second))
+
+	tEnd := t0.Add(10 * time.Second)
+	inst.mu.Lock()
+	inst.hookStatus = "waiting"
+	inst.hookEvent = "agent-turn-complete"
+	inst.hookLastUpdate = tEnd.Truncate(time.Second)
+	inst.hookReceivedAt = tEnd
+	inst.Status = StatusWaiting
+	inst.mu.Unlock()
+	inst.tmuxSession.ResetAcknowledged()
+	// Capture taken AFTER hook still showed running during terminal redraw.
+	inst.tmuxSession.SeedCachedPaneForTest("Working (esc to interrupt)\n› ", tmux.SubstateRunning, tEnd.Add(200*time.Millisecond))
+
+	arms, _ := db.ReadAllPreserveIdle()
+	outcome, _ := ReconcilePreserveIdle(db, inst, arms[inst.ID], false, tEnd.Add(1*time.Second))
+	if outcome != PreserveIdleNoop || inst.GetStatusThreadSafe() != StatusWaiting {
+		t.Fatalf("post-hook running within grace should Noop, got outcome=%v status=%s", outcome, inst.GetStatusThreadSafe())
+	}
+	if arms, _ = db.ReadAllPreserveIdle(); arms[inst.ID].ArmToken == "" {
+		t.Fatalf("arm was prematurely cleared during post-hook redraw grace")
+	}
+
+	// Next poll captures settled idle composer -> consumes cleanly.
+	inst.tmuxSession.SeedCachedPaneForTest("› ", tmux.SubstateIdleAtEmptyPrompt, tEnd.Add(2*time.Second))
+	outcome, _ = ReconcilePreserveIdle(db, inst, arms[inst.ID], false, tEnd.Add(3*time.Second))
+	if outcome != PreserveIdleConsumedToIdle || inst.GetStatusThreadSafe() != StatusIdle {
+		t.Fatalf("settled post-hook capture outcome=%v status=%s, want ConsumedToIdle/idle",
+			outcome, inst.GetStatusThreadSafe())
+	}
+}
+
+func TestReconcilePreserveIdle_CodexPostHookRunningTimeoutClears(t *testing.T) {
+	db := openSessionPreserveIdleDB(t)
+	inst := makePreserveIdleInstance(t, db, "codex-pending-timeout", "codex", "idle", true)
+	t0 := time.UnixMilli(1700000000000)
+
+	armRes, _ := db.ArmPreserveIdle(inst.ID, 60*time.Second, t0)
+	_ = db.MarkPreserveIdleRunning(inst.ID, armRes.Token, t0.Add(2*time.Second))
+
+	tEnd := t0.Add(10 * time.Second)
+	inst.mu.Lock()
+	inst.hookStatus = "waiting"
+	inst.hookEvent = "agent-turn-complete"
+	inst.hookLastUpdate = tEnd.Truncate(time.Second)
+	inst.hookReceivedAt = tEnd
+	inst.Status = StatusWaiting
+	inst.mu.Unlock()
+	inst.tmuxSession.SeedCachedPaneForTest("Working (esc to interrupt)\n› ", tmux.SubstateRunning, tEnd.Add(2*time.Second))
+
+	arms, _ := db.ReadAllPreserveIdle()
+	outcome, _ := ReconcilePreserveIdle(db, inst, arms[inst.ID], false, tEnd.Add(preserveIdleHookSettleGrace+time.Second))
+	if outcome != PreserveIdleCleared || inst.GetStatusThreadSafe() != StatusWaiting {
+		t.Fatalf("post-hook running past grace should Clear, got outcome=%v status=%s", outcome, inst.GetStatusThreadSafe())
 	}
 }
