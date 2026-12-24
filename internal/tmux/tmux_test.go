@@ -760,6 +760,7 @@ func TestAntigravityPaneStatus(t *testing.T) {
 		busy, waiting bool
 	}{
 		{"idle", frame + "? for shortcuts    Gemini Flash\n\n", false, true},
+		{"context footer", frame + "Gemini Neon (High) · ctx 0% · auto · main\n", false, true},
 		{"busy", frame + "esc to cancel    Gemini Flash", true, false},
 		{"busy status row", frame + "Gemini Flash · (Esc to cancel)\nActive items: 1", true, false},
 		{"old busy footer", frame + "esc to cancel\n" + frame + "? for shortcuts", false, true},
@@ -779,6 +780,106 @@ func TestAntigravityPaneStatus(t *testing.T) {
 			}
 			if got := s.hasPromptIndicator(tt.pane); got != tt.waiting {
 				t.Errorf("waiting = %v, want %v", got, tt.waiting)
+			}
+		})
+	}
+}
+
+func TestAntigravityContextFooter(t *testing.T) {
+	const frame = "────────────────\n>\n────────────────\n"
+	const footer = "Test · Gemini Neon (High) · ctx 8% 29K/1048k · cache 0%/0% · auto · main\n"
+	const hint = "  press esc again to rewind\n"
+	for _, tt := range []struct {
+		name, pane      string
+		ready, composer bool
+	}{
+		{"idle", frame + footer, true, true},
+		{"rewind", frame + hint + footer, true, true},
+		{"before enter", strings.Replace(frame, ">\n", "> probe-ai3\n", 1) + footer, true, true},
+		{"missing frame", ">\n" + footer, false, false},
+		{"invalid percentage", frame + "Gemini · ctx 8%oops", false, false},
+		{"login under old frame", frame + footer + "Select login method:\n> 1. Google OAuth", false, false},
+		{"trust before footer", frame + "Trust this folder?\n" + footer, false, false},
+		{"newer frame", frame + footer + frame + "unknown", false, false},
+		{"queued", strings.Replace(frame, ">\n", "> Press up to edit queued messages\n", 1) + footer, false, true},
+		{"busy", frame + "esc to cancel\n" + footer, false, true},
+		{"thinking 8-dot spinner above frame", "⣻ Initial review of terminal output... 5s\n" + frame + footer, false, true},
+		{"tool checklist spinner above frame", "⢿ 0/5 steps · Running command...\n  ⎿  ● Step 1\n     ○ Step 2\n" + frame + footer, false, true},
+		{"wrapped thinking spinner above frame", "⣯ User approval received for proceeding\ncontinuation line... 6s\n" + frame + footer, false, true},
+		{"idle with indented quoted spinner", "  • 提到 ⣻ spinner\n  ⣻ quoted example\n" + frame + footer, true, true},
+		{"idle with completed thought and tool", "○ Thought for 12s\n● Ran 2 commands\n  Done reviewing.\n" + frame + footer, true, true},
+		{"idle with braille art at col 0", "⣿⣷ decorative art\n" + frame + footer, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.ready, NewPromptDetector("antigravity").HasPrompt(tt.pane))
+			require.Equal(t, tt.composer, AntigravityComposerAtBottom(tt.pane))
+		})
+	}
+}
+
+func TestAntigravityLiveSpinnerBusyWithContextFooter(t *testing.T) {
+	const frame = "────────────────\n>\n────────────────\n"
+	const footer = "Debug · Gemini Neon (High) · ctx 35% 128k/1048k · auto · main\n"
+	customBusy, err := CompilePatterns(&RawPatterns{
+		BusyPatterns: []string{"Running command...", "Thinking...", "esc to cancel"},
+	})
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name        string
+		pane        string
+		custom      bool
+		wantBusy    bool
+		wantWaiting bool
+		wantVerdict FrameVerdict
+	}{
+		{
+			name:        "thinking 8-dot spinner without Thinking text",
+			pane:        "⣯ Analyzing detector regex... 6s\n" + frame + footer,
+			wantBusy:    true,
+			wantWaiting: false,
+			wantVerdict: FrameActive,
+		},
+		{
+			name:        "thinking 8-dot spinner even with custom config busy_patterns override",
+			pane:        "⣻ Inspecting state.db transitions... 5s\n" + frame + footer,
+			custom:      true,
+			wantBusy:    true,
+			wantWaiting: false,
+			wantVerdict: FrameActive,
+		},
+		{
+			name:        "checklist under 8-dot spinner",
+			pane:        "⢿ 0/5 steps · Running command...\n  ⎿  ● Analyze paths\n     ○ Fix detection\n" + frame + footer,
+			wantBusy:    true,
+			wantWaiting: false,
+			wantVerdict: FrameActive,
+		},
+		{
+			name:        "idle pane quoting braille spinner in reply stays waiting",
+			pane:        "  第 17 行显示 ⣻ spinner\n  ⣻ indented quote\n" + frame + footer,
+			wantBusy:    false,
+			wantWaiting: true,
+			wantVerdict: FrameWaiting,
+		},
+		{
+			name:        "idle pane after completed turn stays waiting",
+			pane:        "○ Thought for 2m\n● Ran 3 commands\n  Done.\n" + frame + footer,
+			wantBusy:    false,
+			wantWaiting: true,
+			wantVerdict: FrameWaiting,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSession("antigravity-spinner", t.TempDir())
+			s.Command = "agy"
+			if tt.custom {
+				s.resolvedPatterns = customBusy
+			}
+			require.Equal(t, tt.wantBusy, s.hasBusyIndicator(tt.pane))
+			require.Equal(t, tt.wantWaiting, s.hasPromptIndicator(tt.pane))
+			if !tt.custom {
+				require.Equal(t, tt.wantVerdict, ClassifyPaneFrame("antigravity", tt.pane))
 			}
 		})
 	}

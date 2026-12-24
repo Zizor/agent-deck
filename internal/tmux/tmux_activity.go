@@ -134,10 +134,11 @@ func brailleFollows(s string) bool {
 	return r >= 0x2800 && r <= 0x28FF
 }
 
-// isBrailleSpinnerChar returns true for the classic 10-frame braille spinner.
+// isBrailleSpinnerChar returns true for the classic 6-dot and 8-dot braille spinners.
 func isBrailleSpinnerChar(ch string) bool {
 	switch ch {
-	case "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏":
+	case "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
+		"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷":
 		return true
 	default:
 		return false

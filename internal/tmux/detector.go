@@ -60,6 +60,7 @@ func (d *PromptDetector) HasPrompt(content string) bool {
 		return antigravityPrompt.MatchString(content) &&
 			!antigravityBusy.MatchString(content) &&
 			!antigravityQueued.MatchString(content) &&
+			!antigravityLiveSpinnerBusy(content) &&
 			!antigravityMenuAfterFooter(content)
 
 	case "codex":
@@ -107,15 +108,20 @@ const (
 	antigravityComposerTop   = `(?m)^[ \t]*─{5,}[ \t]*\n`
 	antigravityComposerBody  = `[ \t]*>[^\n]*(?:\n[ \t]*(?:[^─ \t\n][^\n]*)?)*\n`
 	antigravityComposerBot   = `[ \t]*─{5,}[ \t]*\n`
-	antigravityComposerFrame = antigravityComposerTop + antigravityComposerBody + antigravityComposerBot + `[^\n]*`
+	antigravityComposerFrame = antigravityComposerTop + antigravityComposerBody + antigravityComposerBot
 	// Allow a toast or extra status rows, but not enough lines for a newer
 	// composer to have replaced the matched one.
 	antigravityFooterEnd = `[^\n]*(?:\n[^\n]*){0,3}(?:\n[ \t]*)*\z`
 	// Same bounded tail, refusing any line starting with a horizontal rule so a
 	// stale composer cannot match across a newer composer frame below it.
 	antigravityNoRuleFooterEnd = `[^\n]*(?:\n[ \t]*(?:[^─\n][^\n]*)?){0,3}(?:\n[ \t]*)*\z`
-	antigravityReadyFooter     = antigravityComposerFrame + `\? for shortcuts\b` + antigravityFooterEnd
-	antigravityBusyFooter      = antigravityComposerFrame + `(?i:\besc to (?:cancel|interrupt)\b)` + antigravityFooterEnd
+	// A custom status line can replace the shortcuts footer. Require it on
+	// the last nonblank row, allowing only the known rewind hint above it.
+	antigravityContextStatus = `(?:[ \t]*press esc again to rewind[ \t]*\n)?` +
+		`[^\n]+ · ctx (?:100|[1-9]?[0-9])%(?: [^\n]*)?(?:\n[ \t]*)*\z`
+	antigravityReadyFooter = antigravityComposerFrame +
+		`(?:[^\n]*\? for shortcuts\b` + antigravityFooterEnd + `|` + antigravityContextStatus + `)`
+	antigravityBusyFooter = antigravityComposerFrame + `[^\n]*(?i:\besc to (?:cancel|interrupt)\b)` + antigravityFooterEnd
 	// When a turn is running with follow-up input queued, Antigravity renders
 	// "Press up to edit queued messages" in the composer placeholder or in the
 	// footer below the composer, even while "? for shortcuts" stays visible in
@@ -209,6 +215,157 @@ func AntigravityComposerAtBottom(content string) bool {
 		return false
 	}
 	return !antigravityMenuAfterFooter(content)
+}
+
+func isAntigravityRuleLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) < 5 {
+		return false
+	}
+	count := 0
+	for _, r := range trimmed {
+		if r != '─' {
+			return false
+		}
+		count++
+	}
+	return count >= 5
+}
+
+func isAntigravityBrailleSpinnerRune(r rune) bool {
+	switch r {
+	case '⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷',
+		'⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏':
+		return true
+	default:
+		return false
+	}
+}
+
+func isAntigravityLiveSpinnerLine(line string) bool {
+	r, size := utf8.DecodeRuneInString(line)
+	if r == utf8.RuneError || !isAntigravityBrailleSpinnerRune(r) {
+		return false
+	}
+	rest := line[size:]
+	if len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+		return false
+	}
+	if brailleFollows(rest) {
+		return false
+	}
+	return strings.TrimSpace(rest) != ""
+}
+
+func isAntigravityStopBoundaryLine(line string) bool {
+	if isAntigravityRuleLine(line) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(line)
+	switch r {
+	case '○', '●', '…', '>':
+		return true
+	}
+	return false
+}
+
+// IsAntigravityLiveSpinnerBusy reports whether an Antigravity pane shows an
+// active column-0 braille spinner row immediately above its bottom composer
+// frame (optionally separated by a live step-checklist block or a few wrapped
+// continuation rows). Custom status lines replace "esc to cancel", leaving the
+// composer and ctx footer visible while a turn is running.
+func IsAntigravityLiveSpinnerBusy(content string) bool {
+	return antigravityLiveSpinnerBusy(StripANSI(content))
+}
+
+func antigravityLiveSpinnerBusy(content string) bool {
+	trimmed := strings.TrimRight(content, "\r\n")
+	if trimmed == "" {
+		return false
+	}
+	lines := strings.Split(trimmed, "\n")
+
+	// Locate the bottom composer's lower horizontal rule (allowing up to 4
+	// non-blank footer rows beneath it).
+	botRule := -1
+	footerRows := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		if isAntigravityRuleLine(lines[i]) {
+			botRule = i
+			break
+		}
+		footerRows++
+		if footerRows > 4 {
+			return false
+		}
+	}
+	if botRule < 2 {
+		return false
+	}
+
+	// Locate the bottom composer's upper horizontal rule and confirm a '>' row.
+	topRule := -1
+	hasPromptGlyph := false
+	for i := botRule - 1; i >= 0 && botRule-i <= 24; i-- {
+		if isAntigravityRuleLine(lines[i]) {
+			topRule = i
+			break
+		}
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), ">") {
+			hasPromptGlyph = true
+		}
+	}
+	if topRule <= 0 || !hasPromptGlyph {
+		return false
+	}
+
+	// Scan immediately above topRule for a column-0 braille spinner row.
+	// Allow checklist rows ("  ⎿ ..." / "     ...") or up to 3 wrapped
+	// continuation rows between the spinner and the composer rule.
+	const (
+		maxChecklistRows = 24
+		maxWrappedRows   = 3
+	)
+	checklistRows := 0
+	wrappedRows := 0
+	inChecklist := false
+	for i := topRule - 1; i >= 0; i-- {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			if inChecklist || wrappedRows > 0 {
+				return false
+			}
+			if topRule-1-i >= 1 {
+				return false
+			}
+			continue
+		}
+		if isAntigravityLiveSpinnerLine(line) {
+			return true
+		}
+		if isAntigravityStopBoundaryLine(line) {
+			return false
+		}
+		if strings.HasPrefix(line, "  ⎿") || strings.HasPrefix(line, "     ") {
+			inChecklist = true
+			checklistRows++
+			if checklistRows > maxChecklistRows {
+				return false
+			}
+			continue
+		}
+		if inChecklist {
+			return false
+		}
+		wrappedRows++
+		if wrappedRows > maxWrappedRows {
+			return false
+		}
+	}
+	return false
 }
 
 func (d *PromptDetector) hasOMPPrompt(content string) bool {

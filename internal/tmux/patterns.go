@@ -80,6 +80,10 @@ func DefaultRawPatterns(toolName string) *RawPatterns {
 				`re:(?m)^[ \t]*(?:Trust this folder\?|Do you trust the contents of this project\?)[ \t]*$`,
 				`re:(?im)^[ \t]*(?:(?:choose|select) (?:your |a )?(?:colou?r scheme|rendering mode)|rendering mode)[:?]?[ \t]*$`,
 			},
+			SpinnerChars: []string{
+				"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷",
+				"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
+			},
 		}
 	case "kimi":
 		return &RawPatterns{
@@ -561,6 +565,7 @@ func defaultWhimsicalWords() []string {
 func SpinnerRuneSet() []rune {
 	return []rune{
 		'⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏',
+		'⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷',
 		'·', '✳', '✽', '✶', '✻', '✢', // all spinner-like chars for normalization
 	}
 }

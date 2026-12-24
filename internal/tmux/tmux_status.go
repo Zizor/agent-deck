@@ -1292,6 +1292,13 @@ func (s *Session) hasBusyIndicatorResolved(content string) bool {
 	if tool == "pi" {
 		spinnerContent = piLiveSpinnerContent(content, spinnerChars)
 	}
+	// antigravity: live spinners sit directly above the bottom composer frame
+	// (checked via antigravityLiveSpinnerBusy below). Skip whole-pane scanning
+	// when the composer is visible so quoted/indented braille in scrollback
+	// cannot keep an idle session stuck in running.
+	if strings.EqualFold(tool, "antigravity") && AntigravityComposerAtBottom(content) {
+		spinnerContent = ""
+	}
 	char, spinnerLine, found := findSpinnerInContent(spinnerContent, spinnerChars)
 
 	// Get or create spinner tracker
@@ -1301,6 +1308,12 @@ func (s *Session) hasBusyIndicatorResolved(content string) bool {
 	if strings.EqualFold(tool, "codex") && codexLiveStatusLine(content) {
 		tracker.MarkBusy()
 		logging.Aggregate(logging.CompStatus, "busy_codex_status_line")
+		return true
+	}
+
+	if strings.EqualFold(tool, "antigravity") && antigravityLiveSpinnerBusy(content) {
+		tracker.MarkBusy()
+		logging.Aggregate(logging.CompStatus, "busy_antigravity_spinner")
 		return true
 	}
 
@@ -1397,6 +1410,9 @@ func (s *Session) hasBusyIndicatorResolved(content string) bool {
 // Callers in GetStatus() already hold s.mu, so we must not re-lock.
 func (s *Session) hasPromptIndicator(content string) bool {
 	tool := inferToolFromSessionFields(s.detectedTool, s.customToolName, s.launchCommand())
+	if strings.EqualFold(tool, "antigravity") && antigravityLiveSpinnerBusy(StripANSI(content)) {
+		return false
+	}
 	patterns := s.resolvedPatterns
 	if patterns == nil {
 		patterns = defaultResolvedPatternsForTool(tool)
